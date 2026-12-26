@@ -1,30 +1,46 @@
-name: Django CI
+name: CI
 
 on:
   push:
-    branches: [ "main" ]
+    branches: [main]
   pull_request:
-    branches: [ "main" ]
+
+permissions:
+  contents: read
 
 jobs:
-  build:
-
+  test:
     runs-on: ubuntu-latest
-    strategy:
-      max-parallel: 4
-      matrix:
-        python-version: [3.10.0]
-
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 20
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
     steps:
-    - uses: actions/checkout@v3
-    - name: Set up Python ${{ matrix.python-version }}
-      uses: actions/setup-python@v3
-      with:
-        python-version: ${{ matrix.python-version }}
-    - name: Install Dependencies
-      run: |
-        python -m pip install --upgrade pip
-        pip install -r requirements.txt
-    - name: Run Tests
-      run: |
-        python manage.py test
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt tblib
+      - run: python manage.py makemigrations --check --dry-run
+        env:
+          DJANGO_DEBUG: "1"
+      - run: python manage.py test --parallel
+
+  image:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t pinboard .
+      - name: Boots, migrates and serves
+        run: |
+          docker run -d --name app -p 8000:8000 -e DJANGO_SECRET=ci -e DATABASE_URL=sqlite:////tmp/ci.db pinboard
+          for i in $(seq 30); do curl -fs localhost:8000/healthz && break; sleep 1; done
+          curl -fsS -H "X-Forwarded-Proto: https" localhost:8000/ | grep -q "All your links on one poster"
+      - if: failure()
+        run: docker logs app

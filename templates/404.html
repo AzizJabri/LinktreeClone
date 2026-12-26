@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Nothing pinned here · Pinboard{% endblock %}
+{% block content %}
+<div class="empty">
+  <h1>Nothing pinned here.</h1>
+  <p>This board was taken down, or the address has a typo in it.</p>
+  <a class="btn" href="{% url 'index' %}">Go to the front page</a>
+</div>
+{% endblock %}

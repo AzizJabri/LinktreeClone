@@ -1,0 +1,28 @@
+{% load static %}<!doctype html>
+<html lang="en">
+<head>
+  {% include "partials/head.html" %}
+  <title>{% block title %}Pinboard{% endblock %}</title>
+  {% block meta %}{% endblock %}
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  {% block header %}
+  <header class="bar">
+    <a class="brand" href="{% url 'index' %}"><img src="{% static 'pinboard/mark.svg' %}" alt="" width="32" height="32">Pinboard</a>
+    <nav aria-label="Main">
+      {% if user.is_authenticated %}
+        <a href="{% url 'dashboard' %}">Boards</a>
+        <a href="{% url 'profile' %}">Profile</a>
+        <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="textbtn">Log out</button></form>
+      {% else %}
+        <a href="{% url 'login' %}">Log in</a>
+        <a class="btn" href="{% url 'register' %}">Make a board</a>
+      {% endif %}
+    </nav>
+  </header>
+  {% endblock %}
+  {% if messages %}<ul class="notes" role="status">{% for message in messages %}<li>{{ message }}</li>{% endfor %}</ul>{% endif %}
+  {% block body %}<main id="main" class="wrap">{% block content %}{% endblock %}</main>{% endblock %}
+</body>
+</html>

@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}Edit {{ page.title }} · Pinboard{% endblock %}
+{% block content %}
+<div class="head">
+  <div><h1>{{ page.title }}</h1><p><a href="{% url 'page_detail' page.slug %}">{{ public_url }}</a></p></div>
+  <div class="actions"><button class="btn" type="button" data-copy="{{ public_url }}" hidden>Copy address</button><a class="btn quiet" href="{% url 'poster' page.slug %}">Print poster</a></div>
+</div>
+<div class="editor">
+  <div>
+    <section id="links" aria-labelledby="links-h">
+      <h2 id="links-h">Links</h2>
+      {% if links %}
+      <ul class="rows">
+        {% for link in links %}
+        <li{% if not link.is_visible %} class="hidden-link"{% endif %}>
+          <div class="order">
+            <form method="post" action="{% url 'link_move' page.slug link.pk 'up' %}">{% csrf_token %}<button aria-label="Move {{ link.name }} up"{% if forloop.first %} disabled{% endif %}>↑</button></form>
+            <form method="post" action="{% url 'link_move' page.slug link.pk 'down' %}">{% csrf_token %}<button aria-label="Move {{ link.name }} down"{% if forloop.last %} disabled{% endif %}>↓</button></form>
+          </div>
+          <div><b>{{ link.name }}{% if link.is_loud %} <span class="flag">Loud</span>{% endif %}{% if not link.is_visible %} <span class="flag off">Hidden</span>{% endif %}</b><small>{{ link.clicks }} click{{ link.clicks|pluralize }} · {{ link.display_url }}</small></div>
+          <a class="btn quiet" href="{% url 'link_update' page.slug link.pk %}">Edit<span class="sr"> {{ link.name }}</span></a>
+        </li>
+        {% endfor %}
+      </ul>
+      {% endif %}
+      <form class="stack" method="post" action="{% url 'link_create' page.slug %}">
+        {% csrf_token %}{% include "partials/form_errors.html" with form=link_form %}
+        {% include "partials/field.html" with field=link_form.name %}
+        {% include "partials/field.html" with field=link_form.url %}
+        {% include "partials/tick.html" with field=link_form.is_loud %}
+        <div class="actions"><button class="btn">Add link</button></div>
+      </form>
+    </section>
+    <section aria-labelledby="colours-h">
+      <h2 id="colours-h">Colours</h2>
+      <form class="themes" method="post" action="{% url 'page_theme' page.slug %}">
+        {% csrf_token %}
+        <fieldset class="swatches">
+          <legend class="sr">Theme</legend>
+          {% for theme in themes %}
+          <label><input type="radio" name="theme" value="{{ theme.key }}" data-paper="{{ theme.paper }}" data-ink="{{ theme.ink }}" data-accent="{{ theme.accent }}"{% if theme_form.theme.value == theme.key %} checked{% endif %}><span class="mini" style="{% include 'partials/inks.html' with c=theme %}" aria-hidden="true">Aa<i></i></span>{{ theme.name }}</label>
+          {% endfor %}
+          <label><input type="radio" name="theme" value="custom"{% if theme_form.theme.value == "custom" %} checked{% endif %}><span class="mini" aria-hidden="true">?<i></i></span>Mix your own</label>
+        </fieldset>
+        <div class="mix">
+          {% include "partials/field.html" with field=theme_form.paper_color %}
+          {% include "partials/field.html" with field=theme_form.ink_color %}
+          {% include "partials/field.html" with field=theme_form.accent_color %}
+        </div>
+        {% include "partials/form_errors.html" with form=theme_form %}
+        <button class="btn">Save colours</button>
+      </form>
+    </section>
+    <section aria-labelledby="details-h">
+      <h2 id="details-h">Details</h2>
+      <form class="stack" method="post" action="{% url 'page_details' page.slug %}">
+        {% csrf_token %}{% include "partials/form_errors.html" with form=page_form %}
+        {% include "partials/field.html" with field=page_form.title %}
+        {% include "partials/field.html" with field=page_form.slug prefix=request.get_host|add:"/" %}
+        {% include "partials/field.html" with field=page_form.tagline %}
+        <div class="actions"><button class="btn">Save details</button></div>
+      </form>
+    </section>
+    <details class="danger">
+      <summary>Take this board down</summary>
+      <form method="post" action="{% url 'page_delete' page.slug %}">{% csrf_token %}<p>This deletes the board, its links and its counts for good.</p><button class="btn">Delete “{{ page.title }}”</button></form>
+    </details>
+  </div>
+  <section class="preview" aria-label="Preview"><iframe src="{% url 'page_detail' page.slug %}?preview" title="Preview of {{ page.title }}"></iframe></section>
+</div>
+{% endblock %}

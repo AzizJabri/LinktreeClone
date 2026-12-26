@@ -1,61 +1,74 @@
-from email.policy import default
-from django.db import models
-from django.contrib.auth.models import AbstractUser
 import uuid
-from .managers import CustomUserManager
-from django.template.defaultfilters import slugify
-from datetime import datetime
-from PIL import Image
+
+from django.contrib.auth.models import AbstractUser
+from django.db import models
+from django.db.models.signals import post_save
+from django.dispatch import receiver
+from django.urls import reverse
+from django.utils.crypto import get_random_string
+from django.utils.text import slugify
+
 from .custom_fields import CountryField
-from .utils import resize_image
-# create custom user model
-import cloudinary
-
-
-class LongerImageField(models.ImageField):
-    def __init__(self, *args, **kwargs):
-        kwargs.setdefault('max_length', 2048)
-        super(LongerImageField, self).__init__(*args, **kwargs)
+from .managers import CustomUserManager
 
 
 class User(AbstractUser):
     username = None
-    email = models.EmailField('email address', unique=True)
+    email = models.EmailField(
+        "email address",
+        unique=True,
+        error_messages={"unique": "There is already an account with this email."},
+    )
     first_name = models.CharField(max_length=30)
     last_name = models.CharField(max_length=30)
-    uuid = models.UUIDField(
-        primary_key=True, default=uuid.uuid4, editable=False)
+    uuid = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
 
-    USERNAME_FIELD = 'email'
-    REQUIRED_FIELDS = ['first_name', 'last_name']
+    USERNAME_FIELD = "email"
+    REQUIRED_FIELDS = ["first_name", "last_name"]
 
     objects = CustomUserManager()
 
-    def __str__(self) -> str:
+    def __str__(self):
         return self.email
 
 
 class Profile(models.Model):
-    def change_avatar_name(instance, filename):
-        return 'avatars/' + str(instance.user.uuid) + "/" + "img" + '.' + filename.split('.')[-1]
-    user = models.OneToOneField(
-        User, on_delete=models.CASCADE, related_name='profile')
-    username = models.SlugField(max_length=255, blank=False, unique=True)
+    user = models.OneToOneField(User, on_delete=models.CASCADE, related_name="profile")
+    username = models.SlugField(
+        max_length=255, unique=True, error_messages={"unique": "That username is taken."}
+    )
     bio = models.TextField(max_length=500, blank=True)
     location = CountryField(max_length=30, blank=True)
-    birth_date = models.DateField(null=True, blank=True)
-    avatar = LongerImageField(
-        upload_to=change_avatar_name, blank=False, default='default_ibxmy4.jpg')
 
-    def __str__(self) -> str:
-        return self.user.email
+    def __str__(self):
+        return self.username
 
-    def get_avatar_url(self):
-        return self.transform_avatar_url(self.avatar.url)
+    @property
+    def place(self):
+        return "" if self.location in ("", "NONE") else self.get_location_display()
 
-    def transform_avatar_url(self, url):
-        transformations = 'w_300,c_fill,ar_1:1'
-        parts = url.split('upload/')
-        transformed_url = parts[0] + 'upload/' + \
-            transformations + '/' + parts[1]
-        return transformed_url
+    @property
+    def avatar_url(self):
+        """URL of the photo, or '' when there isn't one. The version busts browser caches."""
+        try:
+            version = int(self.photo.updated_at.timestamp())
+        except Photo.DoesNotExist:
+            return ""
+        return f"{reverse('avatar', args=[self.pk])}?v={version}"
+
+
+class Photo(models.Model):
+    """Profile photo, kept in Postgres: small (~20 KB WebP) and it survives redeploys,
+    which files on a free host's disk do not. Separate table so it's never loaded by accident."""
+
+    profile = models.OneToOneField(Profile, on_delete=models.CASCADE, related_name="photo")
+    data = models.BinaryField()
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+@receiver(post_save, sender=User)
+def create_profile(sender, instance, created, raw=False, **kwargs):
+    """Every account gets a profile, including ones made by createsuperuser or the admin."""
+    if created and not raw:
+        base = slugify(f"{instance.first_name} {instance.last_name}") or "someone"
+        Profile.objects.create(user=instance, username=f"{base}-{get_random_string(6).lower()}")

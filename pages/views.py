@@ -1,352 +1,234 @@
+import io
 
-from multiprocessing import context
+import segno
 from django.contrib import messages
-from django.http import Http404
-from django.shortcuts import redirect, render
-from django.views.generic import TemplateView, View, CreateView, UpdateView, DeleteView, DetailView
-from django.contrib.auth.mixins import LoginRequiredMixin
-from .models import Page, Link, PageDecorator, LinkDecorator
-from django.template.defaultfilters import slugify
-from .forms import PageForm, LinkForm
+from django.contrib.auth.decorators import login_required
+from django.db.models import Count, F, Sum
+from django.db.models.functions import Coalesce
+from django.http import HttpResponse, HttpResponseRedirect
+from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
-from hitcount.models import HitCount
-from hitcount.views import HitCountMixin
-import requests
-import json
+from django.utils.safestring import mark_safe
+from django.views.decorators.clickjacking import xframe_options_sameorigin
+from django.views.decorators.http import require_GET, require_POST, require_safe
+
+from .forms import LinkForm, NewLinkForm, PageForm, ThemeForm
+from .links import ALLOWED_SCHEMES
+from .models import Link, Page
+from .themes import THEMES
+
+COUNT_ONCE_FOR = 60 * 60 * 12  # a visitor counts at most once per 12 hours
 
 
-class IndexView(TemplateView):
-    template_name = 'pages/index.html'
-
-    def get(self, request, *args, **kwargs):
-        if request.user.is_authenticated:
-            return redirect('dashboard')
-        return render(request, self.template_name)
+class LinkRedirect(HttpResponseRedirect):
+    allowed_schemes = list(ALLOWED_SCHEMES)
 
 
-class Dashboard(LoginRequiredMixin, TemplateView):
-    template_name = 'pages/dashboard.html'
-
-    def get(self, request, **kwargs):
-        pages = Page.objects.filter(user=request.user).order_by('-created_at')
-        return render(request, self.template_name, {'pages': pages})
+def own_page(request, slug):
+    """404 (not 403) for other people's boards, so the editor never confirms who owns what."""
+    return get_object_or_404(Page, slug=slug, user=request.user)
 
 
-class PageView(TemplateView, HitCountMixin):
-    template_name = 'pages/page.html'
-    count_hit = True
-
-    def get_client_ip(self, request):
-        x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
-        if x_forwarded_for:
-            ip = x_forwarded_for.split(',')[0]
-        else:
-            ip = request.META.get('REMOTE_ADDR')
-
-        return requests.get(
-            f'https://geolocation-db.com/json/{ip}&position=true').json()
-
-    def get_context_data(self, **kwargs):
-        try:
-            context = super().get_context_data(**kwargs)
-            context['page'] = Page.objects.get(slug=kwargs['slug'])
-            context['links'] = Link.objects.filter(
-                page=context['page']).order_by('created_at')
-            context['page_decorator'] = PageDecorator.objects.get_or_create(
-                page=context['page'])[0]
-            return context
-        except Page.DoesNotExist:
-            raise Http404("Page does not exist")
-
-    def get(self, request, **kwargs):
-        hit_count = HitCount.objects.get_for_object(
-            self.get_context_data(**kwargs)["page"])
-        hit_count_response = HitCountMixin.hit_count(request, hit_count)
-        return render(request, self.template_name, self.get_context_data(**kwargs))
+def count_once(request, response, obj, field, cookie):
+    """Bump a counter unless it's the owner, a bot, or somebody we counted recently."""
+    owner_id = obj.user_id if isinstance(obj, Page) else obj.page.user_id
+    agent = request.headers.get("User-Agent", "").lower()
+    is_bot = not agent or any(word in agent for word in ("bot", "crawl", "spider", "preview"))
+    if request.user.pk == owner_id or is_bot or cookie in request.COOKIES:
+        return
+    type(obj).objects.filter(pk=obj.pk).update(**{field: F(field) + 1})
+    response.set_cookie(
+        cookie, "1", max_age=COUNT_ONCE_FOR, httponly=True, samesite="Lax", secure=request.is_secure()
+    )
 
 
-class PageCreate(LoginRequiredMixin, TemplateView):
-    template_name = 'pages/page_templates/page_create.html'
-
-    def get(self, request, **kwargs):
-        form = PageForm()
-        return render(request, self.template_name, {'form': form})
-
-    def post(self, request, **kwargs):
-        form = PageForm(request.POST)
-        if form.is_valid():
-            page = form.save(commit=False)
-            page.user = request.user
-            page.save()
-            page_decorator = PageDecorator(page=page)
-            page_decorator.save()
-            messages.success(request, 'Page created successfully')
-            return redirect('page_customize', slug=page.slug)
-
-        return render(request, self.template_name, {'form': form})
+# --- Public -----------------------------------------------------------------
 
 
-class PageUpdate(LoginRequiredMixin, TemplateView):
-    template_name = 'pages/page_templates/page_update.html'
-
-    def get_context_data(self, **kwargs):
-        try:
-            context = super().get_context_data(**kwargs)
-            context['page'] = Page.objects.get(slug=kwargs['slug'])
-            return context
-        except Page.DoesNotExist:
-            raise Http404("Page does not exist")
-
-    def get(self, request, **kwargs):
-        page = self.get_context_data(**kwargs)['page']
-        if page.user == request.user:
-            form = PageForm(instance=Page.objects.get(slug=kwargs['slug']))
-            return render(request, self.template_name, {'form': form, 'page': page})
-        else:
-            messages.error(request, 'You are not authorized to edit this page')
-            return redirect('page_detail', slug=page.slug)
-
-    def post(self, request, **kwargs):
-        page = self.get_context_data(**kwargs)['page']
-        if page.user == request.user:
-            form = PageForm(request.POST, instance=page)
-            if form.is_valid():
-                form.save()
-                messages.success(request, 'Page updated successfully')
-                return redirect('page_detail', slug=page.slug)
-            return render(request, self.template_name, {'form': form, 'page': page})
-        else:
-            messages.error(request, 'You are not authorized to edit this page')
-            return redirect('page_detail', slug=page.slug)
+@require_GET
+def healthz(request):
+    # Deliberately skips the database, so health checks don't keep it awake.
+    return HttpResponse("ok", content_type="text/plain")
 
 
-class PageDelete(LoginRequiredMixin, TemplateView):
-    template_name = 'pages/page_templates/page_delete.html'
-
-    def get_context_data(self, **kwargs):
-        try:
-            context = super().get_context_data(**kwargs)
-            context['page'] = Page.objects.get(slug=kwargs['slug'])
-            return context
-        except Page.DoesNotExist:
-            raise Http404("Page does not exist")
-
-    def get(self, request, **kwargs):
-        page = self.get_context_data(**kwargs)['page']
-        if page.user == request.user:
-            return render(request, self.template_name, {'page': page})
-        else:
-            messages.error(
-                request, 'You are not authorized to delete this page')
-            return redirect('page_detail', slug=page.slug)
-
-    def post(self, request, **kwargs):
-        page = self.get_context_data(**kwargs)['page']
-        if page.user == request.user:
-            page.delete()
-            messages.success(request, 'Page deleted successfully')
-            return redirect('index')
-        else:
-            messages.error(request, 'You are not allowed to delete this page')
-            return redirect('page_detail', slug=page.slug)
+@require_safe
+def index(request):
+    if request.user.is_authenticated:
+        return redirect("dashboard")
+    return render(request, "pages/index.html", {"themes": THEMES.values()})
 
 
-class PageCustomize(LoginRequiredMixin, TemplateView):
-    template_name = 'pages/page_templates/page_customize.html'
-
-    def get_context_data(self, **kwargs):
-        try:
-            context = super().get_context_data(**kwargs)
-            context['page'] = Page.objects.get(slug=kwargs['slug'])
-            return context
-        except Page.DoesNotExist:
-            raise Http404("Page does not exist")
-
-    def get(self, request, **kwargs):
-        page = self.get_context_data(**kwargs)['page']
-        if page.user == request.user:
-            return render(request, self.template_name, self.get_context_data(**kwargs))
-        else:
-            messages.error(request, 'You are not authorized to edit this page')
-            return redirect('page_detail', slug=page.slug)
-
-    def post(self, request, **kwargs):
-        page = self.get_context_data(**kwargs)['page']
-        print(request.POST)
-        if page.user == request.user:
-            page_decorator = page.decorator
-            page_decorator.background_color = request.POST['background_color']
-            page_decorator.card_color = request.POST['card_color']
-            page_decorator.text_color = request.POST['text_color']
-            page_decorator.show_date = request.POST.get('show_date', False)
-            page_decorator.save()
-            messages.success(request, 'Page updated successfully')
-            return redirect('page_detail', slug=page.slug)
-        else:
-            messages.error(request, 'You are not authorized to edit this page')
-            return redirect('page_detail', slug=page.slug)
+@require_safe
+@xframe_options_sameorigin  # the editor shows a live preview in an iframe
+def page_detail(request, slug):
+    page = get_object_or_404(Page.objects.select_related("user__profile"), slug=slug)
+    context = {
+        "page": page,
+        "links": page.links.filter(is_visible=True),
+        "is_owner": request.user.pk == page.user_id,
+        "is_preview": "preview" in request.GET,
+    }
+    response = render(request, "pages/page.html", context)
+    count_once(request, response, page, "views", f"pb_v{page.pk}")
+    return response
 
 
-class LinkCreate(LoginRequiredMixin, TemplateView):
-    template_name = 'pages/link_templates/link_create.html'
-
-    def get_context_data(self, **kwargs):
-        try:
-            context = super().get_context_data(**kwargs)
-            context['page'] = Page.objects.get(slug=kwargs['slug'])
-            return context
-        except Page.DoesNotExist:
-            raise Http404("Page does not exist")
-
-    def get(self, request, **kwargs):
-        page = self.get_context_data(**kwargs)['page']
-        if page.user == request.user:
-            form = LinkForm()
-            return render(request, self.template_name, {'form': form, 'page': page})
-        else:
-            messages.error(
-                request, 'You are not authorized to add links to this page')
-            return redirect('page_detail', slug=page.slug)
-
-    def post(self, request, **kwargs):
-        page = self.get_context_data(**kwargs)['page']
-        if page.user == request.user:
-            form = LinkForm(request.POST)
-            if form.is_valid():
-                link = form.save(commit=False)
-                link.page = page
-                link.save()
-                link_decorator = LinkDecorator(link=link)
-                link_decorator.save()
-                messages.success(request, 'Link created successfully')
-                return redirect('link_customize', slug=page.slug, id=link.pk)
-            return render(request, self.template_name, {'form': form, 'page': page})
-        else:
-            messages.error(
-                request, 'You are not authorized to add links to this page')
-            return redirect('page_detail', slug=page.slug)
+@require_safe
+def link_go(request, slug, pk):
+    link = get_object_or_404(Link.objects.select_related("page"), pk=pk, page__slug=slug, is_visible=True)
+    response = LinkRedirect(link.url)
+    count_once(request, response, link, "clicks", f"pb_c{link.pk}")
+    return response
 
 
-class LinkUpdate(LoginRequiredMixin, TemplateView):
-    template_name = 'pages/link_templates/link_update.html'
-
-    def get_context_data(self, **kwargs):
-        try:
-            context = super().get_context_data(**kwargs)
-            context['link'] = Link.objects.get(id=kwargs['id'])
-            return context
-        except Link.DoesNotExist:
-            raise Http404("Link does not exist")
-
-    def get(self, request, **kwargs):
-        link = self.get_context_data(**kwargs)['link']
-        if link.page.user == request.user:
-            form = LinkForm(instance=link)
-            return render(request, self.template_name, {'form': form, 'link': link})
-        else:
-            messages.error(
-                request, 'You are not authorized to edit this link')
-            return redirect('page_detail', slug=link.page.slug)
-
-    def post(self, request, **kwargs):
-        link = self.get_context_data(**kwargs)['link']
-        if link.page.user == request.user:
-            form = LinkForm(request.POST, instance=link)
-            if form.is_valid():
-                form.save()
-                messages.success(request, 'Link updated successfully')
-                return redirect('page_detail', slug=link.page.slug)
-            return render(request, self.template_name, {'form': form, 'link': link})
-        else:
-            messages.error(
-                request, 'You are not authorized to edit this link')
-            return redirect('page_detail', slug=link.page.slug)
+@require_safe
+def poster(request, slug):
+    """A printable A4 poster with a QR code and tear-off tabs."""
+    page = get_object_or_404(Page.objects.select_related("user__profile"), slug=slug)
+    url = request.build_absolute_uri(page.get_absolute_url())
+    buffer = io.BytesIO()
+    segno.make(url, error="m").save(
+        buffer, kind="svg", xmldecl=False, svgns=True, scale=10, border=0, dark="#1A0F0C", omitsize=True
+    )
+    context = {
+        "page": page,
+        "links": page.links.filter(is_visible=True)[:6],
+        "short_url": url.split("://", 1)[1].rstrip("/"),
+        "qr": mark_safe(buffer.getvalue().decode()),  # generated by segno, no user markup in it
+        "tabs": range(9),
+    }
+    return render(request, "pages/poster.html", context)
 
 
-class LinkDelete(LoginRequiredMixin, TemplateView):
-    template_name = 'pages/link_templates/link_delete.html'
+# --- Editor -----------------------------------------------------------------
 
-    def get_context_data(self, **kwargs):
-        try:
-            context = super().get_context_data(**kwargs)
-            context['link'] = Link.objects.get(id=kwargs['id'])
-            return context
-        except Link.DoesNotExist:
-            raise Http404("Link does not exist")
 
-    def get(self, request, **kwargs):
-        link = self.get_context_data(**kwargs)['link']
-        if link.page.user == request.user:
-            return render(request, self.template_name, {'link': link})
-        else:
-            messages.error(
-                request, 'You are not authorized to delete this link')
-            return redirect('page_detail', slug=link.page.slug)
+@login_required
+@require_safe
+def dashboard(request):
+    pages = Page.objects.filter(user=request.user).annotate(
+        link_total=Count("links"), click_total=Coalesce(Sum("links__clicks"), 0)
+    )
+    return render(request, "pages/dashboard.html", {"pages": pages})
 
-    def post(self, request, **kwargs):
-        link = self.get_context_data(**kwargs)['link']
-        if link.page.user == request.user:
-            link.delete()
-            messages.success(request, 'Link deleted successfully')
-            return redirect('page_detail', slug=link.page.slug)
-        else:
-            messages.error(
-                request, 'You are not authorized to delete this link')
-            return redirect('page_detail', slug=link.page.slug)
+
+@login_required
+def page_create(request):
+    form = PageForm(request.POST or None)
+    if request.method == "POST" and form.is_valid():
+        form.instance.user = request.user
+        page = form.save()
+        messages.success(request, "Board pinned up. Now give it some links.")
+        return redirect("page_edit", slug=page.slug)
+    return render(request, "pages/page_create.html", {"form": form})
+
+
+def render_editor(request, page, status=200, **forms):
+    # A failed form must not leak its unsaved values into the rest of the editor.
+    page = Page.objects.get(pk=page.pk)
+    context = {
+        "page": page,
+        "links": page.links.all(),
+        "page_form": PageForm(instance=page),
+        "theme_form": ThemeForm(instance=page),
+        "link_form": NewLinkForm(),
+        "themes": THEMES.values(),
+        "public_url": request.build_absolute_uri(page.get_absolute_url()),
+        **forms,
+    }
+    return render(request, "pages/editor.html", context, status=status)
+
+
+@login_required
+@require_safe
+def page_edit(request, slug):
+    return render_editor(request, own_page(request, slug))
+
+
+@login_required
+@require_POST
+def page_details(request, slug):
+    page = own_page(request, slug)
+    form = PageForm(request.POST, instance=page)
+    if not form.is_valid():
+        return render_editor(request, page, status=422, page_form=form)
+    page = form.save()
+    messages.success(request, "Details saved.")
+    return redirect("page_edit", slug=page.slug)
+
+
+@login_required
+@require_POST
+def page_theme(request, slug):
+    page = own_page(request, slug)
+    form = ThemeForm(request.POST, instance=page)
+    if not form.is_valid():
+        return render_editor(request, page, status=422, theme_form=form)
+    form.save()
+    messages.success(request, "Colours saved.")
+    return redirect("page_edit", slug=page.slug)
+
+
+@login_required
+@require_POST
+def page_delete(request, slug):
+    page = own_page(request, slug)
+    page.delete()
+    messages.success(request, f"“{page.title}” was taken down.")
+    return redirect("dashboard")
+
+
+def editor_links(page):
+    return redirect(reverse("page_edit", args=[page.slug]) + "#links")
+
+
+@login_required
+@require_POST
+def link_create(request, slug):
+    page = own_page(request, slug)
+    form = NewLinkForm(request.POST, instance=Link(page=page))
+    if not form.is_valid():
+        return render_editor(request, page, status=422, link_form=form)
+    form.save()
+    messages.success(request, "Link added.")
+    return editor_links(page)
+
+
+@login_required
+def link_update(request, slug, pk):
+    page = own_page(request, slug)
+    link = get_object_or_404(page.links, pk=pk)
+    form = LinkForm(request.POST or None, instance=link)
+    if request.method == "POST" and form.is_valid():
+        form.save()
+        messages.success(request, "Link saved.")
+        return editor_links(page)
+    return render(request, "pages/link_edit.html", {"page": page, "link": link, "form": form})
+
+
+@login_required
+@require_POST
+def link_delete(request, slug, pk):
+    page = own_page(request, slug)
+    get_object_or_404(page.links, pk=pk).delete()
+    messages.success(request, "Link torn off.")
+    return editor_links(page)
+
+
+@login_required
+@require_POST
+def link_move(request, slug, pk, direction):
+    page = own_page(request, slug)
+    get_object_or_404(page.links, pk=pk).move(direction)
+    return editor_links(page)
+
+
+# --- Errors -----------------------------------------------------------------
 
 
 def not_found(request, exception):
-    return render(request, 'pages/404.html', status=404)
+    return render(request, "404.html", status=404)
 
 
-class LinkView(TemplateView, HitCountMixin):
-    count_hit = True
-
-    def get_context_data(self, **kwargs):
-        try:
-            context = super().get_context_data(**kwargs)
-            context['link'] = Link.objects.get(id=kwargs['id'])
-            return context
-        except Link.DoesNotExist:
-            raise Http404("Link does not exist")
-
-    def get(self, request, **kwargs):
-        link = self.get_context_data(**kwargs)['link']
-        hit_count = HitCount.objects.get_for_object(link)
-        hit_count_response = HitCountMixin.hit_count(request, hit_count)
-        return redirect(link.url)
-
-
-class LinkCustomize(LoginRequiredMixin, TemplateView):
-    template_name = 'pages/link_templates/link_customize.html'
-
-    def get_context_data(self, **kwargs):
-        try:
-            context = super().get_context_data(**kwargs)
-            context['page'] = Page.objects.get(slug=kwargs['slug'])
-            context['link'] = Link.objects.get(id=kwargs['id'])
-            return context
-        except Link.DoesNotExist:
-            raise Http404("Link does not exist")
-
-    def get(self, request, **kwargs):
-        link = self.get_context_data(**kwargs)['link']
-        if link.page.user == request.user:
-            return render(request, self.template_name, self.get_context_data(**kwargs))
-        else:
-            messages.error(
-                request, 'You are not authorized to edit this link')
-            return redirect('page_detail', slug=link.page.slug)
-
-    def post(self, request, **kwargs):
-        link = self.get_context_data(**kwargs)['link']
-        if link.page.user == request.user:
-            link_decorator = link.decorator
-            link_decorator.background_color = request.POST['background_color']
-            link_decorator.text_color = request.POST['text_color']
-            link_decorator.save()
-            messages.success(request, 'Page updated successfully')
-        else:
-            messages.error(
-                request, 'You are not authorized to edit this link')
-        return redirect('page_detail', slug=link.page.slug)
+def server_error(request):
+    return render(request, "500.html", status=500)

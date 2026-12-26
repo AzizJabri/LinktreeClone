@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% block title %}Edit link · Pinboard{% endblock %}
+{% block body %}
+<div class="sheet">
+  <main id="main">
+    <h1>Edit link</h1>
+    <form class="stack" method="post">
+      {% csrf_token %}{% include "partials/form_errors.html" %}
+      {% include "partials/field.html" with field=form.name %}
+      {% include "partials/field.html" with field=form.url %}
+      <div>{% include "partials/tick.html" with field=form.is_loud %}{% include "partials/tick.html" with field=form.is_visible %}</div>
+      <div class="actions"><button class="btn">Save link</button><a href="{% url 'page_edit' page.slug %}#links">Cancel</a></div>
+    </form>
+    <details class="danger after">
+      <summary>Tear this link off</summary>
+      <form method="post" action="{% url 'link_delete' page.slug link.pk %}">{% csrf_token %}<p>This deletes the link and its click count. To keep them, untick “Show on the board” instead.</p><button class="btn">Delete link</button></form>
+    </details>
+  </main>
+  <aside aria-hidden="true"><p>Loud ones get clicked.</p></aside>
+</div>
+{% endblock %}

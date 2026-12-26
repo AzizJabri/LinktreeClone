@@ -9,7 +9,7 @@ __pycache__/
 local_settings.py
 db.sqlite3
 db.sqlite3-journal
-media
+/media
 
 db_config.json
 
@@ -287,6 +287,6 @@ cython_debug/
 data/
 
 
-static/
-staticfiles/
-media/
+/static/
+/staticfiles/
+/media/
