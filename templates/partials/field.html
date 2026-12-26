@@ -1,0 +1,6 @@
+<div class="field">
+  <label for="{{ field.id_for_label }}">{{ field.label }}{% if not field.field.required and not hide_optional %} <small>(optional)</small>{% endif %}</label>
+  {% if prefix %}<div class="address"><span>{{ prefix }}</span>{{ field }}</div>{% else %}{{ field }}{% endif %}
+  {% if field.help_text %}<small id="{{ field.auto_id }}_helptext">{{ field.help_text|safe }}</small>{% endif %}
+  {% if field.errors %}<div class="errors" id="{{ field.auto_id }}_error">{% for error in field.errors %}<p>{{ error }}</p>{% endfor %}</div>{% endif %}
+</div>

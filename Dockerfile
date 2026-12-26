@@ -1,30 +1,17 @@
-FROM python:3.10.0
+FROM python:3.13-slim
 
-ENV DockerHOME=/code 
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
+WORKDIR /app
 
-# set work directory  
-RUN mkdir -p $DockerHOME  
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
 
-# where your code lives  
-WORKDIR $DockerHOME  
+COPY . .
+# Static files are baked into the image; the dummy values below exist only for this step.
+RUN DJANGO_SECRET=build-only DATABASE_URL=sqlite:////tmp/build.db python manage.py collectstatic --noinput \
+    && useradd --system app
+USER app
 
-# set environment variables  
-ENV PYTHONDONTWRITEBYTECODE 1
-ENV PYTHONUNBUFFERED 1  
-
-# install psycopg dependencies
-RUN apt-get update && apt-get install -y \
-    build-essential \
-    libpq-dev \
-    && rm -rf /var/lib/apt/lists/*
-
-# install dependencies  
-RUN pip install --upgrade pip  
-
-# copy whole project to your docker home directory. 
-COPY . $DockerHOME  
-# run this command to install all dependencies  
-RUN pip install -r requirements.txt  
-
-
-CMD python manage.py migrate && gunicorn linktree.wsgi:application --bind 0.0.0.0:$PORT
+ENV PORT=8000
+EXPOSE 8000
+CMD ["sh", "-c", "python manage.py migrate --noinput && exec gunicorn linktree.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --threads 4 --access-logfile -"]

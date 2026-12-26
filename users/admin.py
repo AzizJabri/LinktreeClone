@@ -1,30 +1,28 @@
 from django.contrib import admin
-from .models import User, Profile
 from django.contrib.auth.admin import UserAdmin
 
-# Register your models here.
+from .models import Profile, User
 
 
-class UserAdminConfig(UserAdmin):
-    model = User
-    search_fields = ('email',)
-    list_filter = ('email', 'is_active', 'is_staff')
-    ordering = ('email', 'first_name', 'last_name')
-    list_display = ('email', 'uuid', 'date_joined', 'is_active', 'is_staff')
+@admin.register(User)
+class PinboardUserAdmin(UserAdmin):
+    ordering = ("email",)
+    search_fields = ("email", "first_name", "last_name")
+    list_filter = ("is_active", "is_staff")
+    list_display = ("email", "first_name", "last_name", "date_joined", "is_active", "is_staff")
+    readonly_fields = ("last_login", "date_joined")
     fieldsets = (
-        ('Credentials', {'fields': ('first_name',
-         'last_name', 'email')}),
-        ('Permissions', {'fields': ('is_staff', 'is_active',
-         'is_superuser', 'last_login', 'date_joined', 'user_permissions')}),
+        (None, {"fields": ("email", "password", "first_name", "last_name")}),
+        ("Permissions", {"fields": ("is_active", "is_staff", "is_superuser", "groups", "user_permissions")}),
+        ("Dates", {"fields": ("last_login", "date_joined")}),
     )
-
     add_fieldsets = (
-        (None, {
-            'classes': ('wide',),
-            'fields': ('email', 'password1', 'password2', 'is_active', 'is_staff')}
-         ),
+        (None, {"classes": ("wide",), "fields": ("email", "first_name", "last_name", "password1", "password2")}),
     )
 
 
-admin.site.register(User, UserAdminConfig)
-admin.site.register(Profile)
+@admin.register(Profile)
+class ProfileAdmin(admin.ModelAdmin):
+    list_display = ("username", "user", "location")
+    search_fields = ("username", "user__email")
+    list_select_related = ("user",)

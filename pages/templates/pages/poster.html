@@ -1,0 +1,17 @@
+{% load l10n %}<!doctype html>
+<html lang="en">
+<head>{% include "partials/head.html" %}<title>Poster: {{ page.title }}</title><meta name="robots" content="noindex"></head>
+<body class="printpage" style="{% include 'partials/inks.html' with c=page.colors %}">
+  <div class="printbar"><button class="btn" type="button" data-print>Print it</button><a href="{% url 'page_detail' page.slug %}">Back to the board</a></div>
+  <main class="a4"><div>
+    <div class="face">
+      <div><h1 style="--fit:{{ page.print_size|unlocalize }}">{{ page.title }}</h1>{% if page.tagline %}<p class="tagline">{{ page.tagline }}</p>{% endif %}</div>
+      <div class="lower">
+        <ul>{% for link in links %}<li>{{ link.name }}</li>{% endfor %}</ul>
+        <div class="qr"><div role="img" aria-label="QR code for {{ short_url }}">{{ qr }}</div><p>Scan me, or take a tab</p></div>
+      </div>
+    </div>
+    <ul class="tabs" aria-hidden="true">{% for tab in tabs %}<li>{{ short_url }}</li>{% endfor %}</ul>
+  </div></main>
+</body>
+</html>

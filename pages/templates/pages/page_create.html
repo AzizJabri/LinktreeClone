@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}New board · Pinboard{% endblock %}
+{% block body %}
+<div class="sheet">
+  <main id="main">
+    <h1>New board</h1>
+    <form class="stack" method="post" data-suggest-slug>
+      {% csrf_token %}{% include "partials/form_errors.html" %}
+      {% include "partials/field.html" with field=form.title %}
+      {% include "partials/field.html" with field=form.slug prefix=request.get_host|add:"/" %}
+      {% include "partials/field.html" with field=form.tagline %}
+      <div class="actions"><button class="btn">Pin it up</button><a href="{% url 'dashboard' %}">Cancel</a></div>
+    </form>
+  </main>
+  <aside aria-hidden="true"><p>Say it big.</p></aside>
+</div>
+{% endblock %}
