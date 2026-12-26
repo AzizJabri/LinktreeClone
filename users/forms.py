@@ -1,7 +1,9 @@
 from django import forms
 from django.contrib.auth import get_user_model
-from django.contrib.auth.forms import AuthenticationForm, UserCreationForm
+from django.contrib.admin.forms import AdminAuthenticationForm
+from django.contrib.auth.forms import AuthenticationForm, PasswordResetForm, UserCreationForm
 
+from . import limits
 from .images import to_avatar
 from .models import Photo, Profile
 
@@ -34,7 +36,32 @@ class RegisterForm(UserCreationForm):
         return email
 
 
-class LoginForm(AuthenticationForm):
+class LimitedLogin:
+    """Stops answering after too many wrong passwords, even if the next one is right."""
+
+    def clean(self):
+        email = (self.cleaned_data.get("username") or "").lower()
+        ip = limits.client_ip(self.request)
+        checks = [("login", email, ip), ("login-email", email)]
+        if ip:
+            checks.append(("login-ip", ip))
+        if any(limits.blocked(*check) for check in checks):
+            raise forms.ValidationError("Too many tries. Wait 15 minutes, then try again.", code="limited")
+        try:
+            cleaned = super().clean()
+        except forms.ValidationError:
+            for check in checks:
+                limits.hit(*check)
+            raise
+        limits.clear("login", email, ip)
+        return cleaned
+
+
+class AdminLoginForm(LimitedLogin, AdminAuthenticationForm):
+    pass
+
+
+class LoginForm(LimitedLogin, AuthenticationForm):
     username = forms.EmailField(
         label="Email", widget=forms.EmailInput(attrs={"autocomplete": "email", "autofocus": True})
     )
@@ -42,6 +69,32 @@ class LoginForm(AuthenticationForm):
         "invalid_login": "That email and password don't match an account.",
         "inactive": "This account is switched off.",
     }
+
+
+class ResetForm(PasswordResetForm):
+    def __init__(self, *args, ip="", **kwargs):
+        super().__init__(*args, **kwargs)
+        self.ip = ip
+
+    def clean_email(self):
+        # Counted whether or not the account exists, so the answer gives nothing away.
+        email = self.cleaned_data["email"].lower()
+        if limits.blocked("reset-all"):
+            raise forms.ValidationError("We can't send more emails today. Try again tomorrow.", code="limited")
+        checks = [("reset-email", email)]
+        if self.ip:
+            checks.append(("reset-ip", self.ip))
+        if any(limits.blocked(*check) for check in checks):
+            raise forms.ValidationError(
+                "Too many requests. Check your spam folder, or try again in an hour.", code="limited"
+            )
+        for check in checks:
+            limits.hit(*check)
+        return email
+
+    def send_mail(self, *args, **kwargs):
+        limits.hit("reset-all")
+        super().send_mail(*args, **kwargs)
 
 
 class ProfileForm(forms.ModelForm):

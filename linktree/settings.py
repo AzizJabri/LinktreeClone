@@ -39,6 +39,8 @@ CSRF_TRUSTED_ORIGINS = [f"https://{host}" for host in env_list("ALLOWED_HOSTS")]
 
 # Render sets this for every web service, so the default URL works with no config.
 RENDER_HOST = os.environ.get("RENDER_EXTERNAL_HOSTNAME")
+# Render's edge sets this header itself. Anywhere else a visitor could fake it.
+CLIENT_IP_HEADER = "CF-Connecting-IP" if RENDER_HOST else ""
 if RENDER_HOST:
     ALLOWED_HOSTS.append(RENDER_HOST)
     CSRF_TRUSTED_ORIGINS.append(f"https://{RENDER_HOST}")
@@ -148,13 +150,14 @@ STORAGES = {
 
 # --- Email ------------------------------------------------------------------
 # Only used for password resets. Without credentials the site says so honestly
-# instead of pretending to send something.
+# instead of pretending to send something. Port 2587 because Render's free plan
+# blocks the usual 587.
 
-EMAIL_HOST = os.environ.get("EMAIL_HOST", "smtp.eu.mailgun.org")
-EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "587"))
+EMAIL_HOST = os.environ.get("EMAIL_HOST", "smtp.resend.com")
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT", "2587"))
 EMAIL_USE_TLS = True
 EMAIL_TIMEOUT = 10
-EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "")
+EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER", "resend")
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD", "")
 DEFAULT_FROM_EMAIL = os.environ.get("DEFAULT_FROM_EMAIL") or "pinboard@localhost"
 EMAIL_ENABLED = bool(EMAIL_HOST_USER and EMAIL_HOST_PASSWORD)
