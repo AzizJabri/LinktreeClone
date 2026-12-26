@@ -14,4 +14,4 @@ USER app
 
 ENV PORT=8000
 EXPOSE 8000
-CMD ["sh", "-c", "python manage.py migrate --noinput && exec gunicorn linktree.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --threads 4 --access-logfile -"]
+CMD ["sh", "-c", "python manage.py migrate --noinput && exec gunicorn linktree.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --threads 4 --no-control-socket --access-logfile -"]
