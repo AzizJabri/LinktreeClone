@@ -66,6 +66,14 @@ class Photo(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
 
+class Attempt(models.Model):
+    """A counter used by limits.py."""
+
+    key = models.CharField(max_length=100, unique=True)
+    count = models.PositiveIntegerField(default=1)
+    expires_at = models.DateTimeField(db_index=True)
+
+
 @receiver(post_save, sender=User)
 def create_profile(sender, instance, created, raw=False, **kwargs):
     """Every account gets a profile, including ones made by createsuperuser or the admin."""

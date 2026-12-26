@@ -10,7 +10,8 @@ from django.views.decorators.cache import cache_control
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_safe
 
-from .forms import LoginForm, ProfileForm, RegisterForm
+from . import limits
+from .forms import LoginForm, ProfileForm, RegisterForm, ResetForm
 from .models import Photo
 
 
@@ -26,6 +27,12 @@ def register(request):
         return redirect("dashboard")
     form = RegisterForm(request.POST or None)
     if request.method == "POST" and form.is_valid():
+        ip = limits.client_ip(request)
+        if ip and limits.blocked("register-ip", ip):
+            form.add_error(None, "Too many new accounts from your network. Try again in an hour.")
+            return render(request, "users/register.html", {"form": form})
+        if ip:
+            limits.hit("register-ip", ip)
         login(request, form.save())
         messages.success(request, "You're in. Let's put up your first board.")
         return redirect("page_create")
@@ -64,6 +71,10 @@ class PasswordResetView(auth_views.PasswordResetView):
     template_name = "users/password_reset.html"
     email_template_name = "users/password_reset_email.txt"
     subject_template_name = "users/password_reset_subject.txt"
+    form_class = ResetForm
+
+    def get_form_kwargs(self):
+        return {**super().get_form_kwargs(), "ip": limits.client_ip(self.request)}
 
     def post(self, request, *args, **kwargs):
         if not settings.EMAIL_ENABLED:

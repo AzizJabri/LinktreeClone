@@ -6,7 +6,10 @@ from django.core import mail
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from django.utils import timezone
 from PIL import Image
+
+from .models import Attempt
 
 User = get_user_model()
 PASSWORD = "correct-horse-9"
@@ -92,6 +95,92 @@ class AccountTests(TestCase):
         response = self.client.post(reverse("password_reset"), {"email": "mina@example.com"})
         self.assertContains(response, "can't send email yet")
         self.assertEqual(mail.outbox, [])
+
+
+class LimitTests(TestCase):
+    def login(self, password="wrong", email="mina@example.com", url="login", **extra):
+        return self.client.post(reverse(url), {"username": email, "password": password}, **extra)
+
+    def test_guessing_is_stopped_then_allowed_again(self):
+        make_user()
+        for _ in range(10):
+            self.assertContains(self.login(), "match an account")
+        self.assertContains(self.login(PASSWORD), "Too many tries")
+        self.assertRedirects(self.login(PASSWORD, REMOTE_ADDR="10.0.0.9"), reverse("dashboard"))
+        self.client.logout()
+        Attempt.objects.update(expires_at=timezone.now())
+        self.assertRedirects(self.login(PASSWORD), reverse("dashboard"))
+
+    def test_a_right_password_resets_the_count(self):
+        make_user()
+        for _ in range(2):
+            for _ in range(9):
+                self.login()
+            self.assertRedirects(self.login(PASSWORD), reverse("dashboard"))
+            self.client.logout()
+
+    def test_many_accounts_from_one_network(self):
+        make_user()
+        for n in range(50):
+            self.login(email=f"a{n}@example.com")
+        self.assertContains(self.login(PASSWORD), "Too many tries")
+
+    def test_admin_login_is_limited_too(self):
+        User.objects.create_superuser("root@example.com", PASSWORD, first_name="R", last_name="T")
+        for _ in range(10):
+            self.login(email="root@example.com", url="admin:login")
+        self.assertContains(self.login(PASSWORD, "root@example.com", "admin:login"), "Too many tries")
+
+    @override_settings(CLIENT_IP_HEADER="CF-Connecting-IP")
+    def test_visitor_address_behind_the_proxy(self):
+        make_user()
+        for _ in range(10):
+            self.login(headers={"CF-Connecting-IP": "203.0.113.5"})
+        self.assertContains(self.login(PASSWORD, headers={"CF-Connecting-IP": "203.0.113.5"}), "Too many tries")
+        self.assertRedirects(
+            self.login(PASSWORD, headers={"CF-Connecting-IP": "203.0.113.6"}), reverse("dashboard")
+        )
+
+    @override_settings(CLIENT_IP_HEADER="CF-Connecting-IP")
+    def test_unknown_address_never_locks_everyone_out(self):
+        make_user()
+        for n in range(60):
+            self.login(email=f"a{n}@example.com")
+        self.assertRedirects(self.login(PASSWORD), reverse("dashboard"))
+
+    def test_bulk_sign_ups(self):
+        for n in range(21):
+            data = {"first_name": "Al", "last_name": "B", "email": f"a{n}@example.com",
+                    "password1": PASSWORD, "password2": PASSWORD}
+            response = self.client.post(reverse("register"), data)
+            self.client.logout()
+        self.assertContains(response, "Too many new accounts")
+        self.assertEqual(User.objects.count(), 20)
+
+    def reset(self, email, **extra):
+        return self.client.post(reverse("password_reset"), {"email": email}, **extra)
+
+    @override_settings(EMAIL_ENABLED=True)
+    def test_reset_limits_do_not_reveal_accounts(self):
+        make_user()
+        for email in ("mina@example.com", "nobody@example.com"):
+            for _ in range(3):
+                self.assertRedirects(self.reset(email), reverse("password_reset_done"))
+            self.assertContains(self.reset(email), "Too many requests")
+        self.assertEqual(len(mail.outbox), 3)
+
+    @override_settings(EMAIL_ENABLED=True)
+    def test_daily_email_cap(self):
+        for n in range(41):
+            make_user(f"a{n}@example.com")
+            response = self.reset(f"a{n}@example.com", REMOTE_ADDR=f"10.0.0.{n}")
+        self.assertContains(response, "more emails today")
+        self.assertEqual(len(mail.outbox), 40)
+
+    def test_nothing_personal_is_stored(self):
+        self.login()
+        self.assertFalse(Attempt.objects.filter(key__contains="mina").exists())
+        self.assertFalse(Attempt.objects.filter(key__contains="127.0").exists())
 
 
 class ProfileTests(TestCase):
